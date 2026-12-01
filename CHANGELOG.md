@@ -10,7 +10,7 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
-## [2.12.2] - 2026-12-01
+## [2.13.1] - 2026-12-01
 
 ### Fixed
 - **Monthly energy read 0 on the 1st, and Yearly missed that day.** The
