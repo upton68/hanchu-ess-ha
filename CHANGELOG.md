@@ -10,6 +10,20 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
+## [2.13.1] - 2026-12-01
+
+### Fixed
+- **Monthly energy read 0 on the 1st, and Yearly missed that day.** The
+  cloud's month-by-month view has no row for a new month until its first
+  day is over, while its all-years view already includes today. Yearly now
+  comes from the all-years row for this year (never stepping back), and
+  Monthly is Yearly less the months already finished. On other days the
+  figures are the same as before.
+- Power readings that arrive without a unit are now taken as watts. Hanchu
+  now always sends real-time power in watts, so the old guess (a value under
+  10 meant kW) could turn a few watts into thousands if the unit fields are
+  ever dropped. Readings marked `kW` are still converted (#88).
+
 ## [2.13.0] - 2026-11-27
 
 ### Changed
