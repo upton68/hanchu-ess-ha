@@ -38,8 +38,14 @@ def _row(date, pv, load=0, imp=0, exp=0, chg=0, dschg=0):
 YEAR = [_row("2026-01", 85.8, 1056.14, 1072.27, 72.13, 607.4, 577.6),
         _row("2026-02", 116.18, 827.77, 895.24, 160.75, 514.0, 491.1),
         _row("2026-11", 10.5, 300.0, 310.0, 1.0, 200.0, 190.0)]
-ALL = [_row("2025", 80.07, 865.65, 861.65, 59.97, 516.8, 500.7),
-       _row("2026", 3981.65, 7669.16, 9892.61, 5840.7, 7744.9, 7380.5)]
+def _year_total(rows, date):
+    """The all-years view's row for a year: the sum of its month rows (as the cloud gives)."""
+    keys = ("pvDge", "loadEe", "gridTdEe", "gridTdFe", "batTdChg", "batTdDschg")
+    totals = [round(sum(float(r[k]) for r in rows), 2) for k in keys]
+    return _row(date, *totals)
+
+
+ALL = [_row("2025", 80.07, 865.65, 861.65, 59.97, 516.8, 500.7), _year_total(YEAR, "2026")]
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=dt_util.DEFAULT_TIME_ZONE)
 
 
@@ -81,12 +87,14 @@ async def test_month_year_and_lifetime(hass: HomeAssistant):
     assert data["month"]["battery_discharge"] == 190.0
     assert data["year"]["pv"] == round(85.8 + 116.18 + 10.5, 2)
     assert data["year"]["grid_import"] == round(1072.27 + 895.24 + 310.0, 2)
-    assert data["lifetime"]["pv"] == round(80.07 + 3981.65, 2)
-    assert data["lifetime"]["grid_export"] == round(59.97 + 5840.7, 2)
+    assert data["lifetime"]["pv"] == round(80.07 + 85.8 + 116.18 + 10.5, 2)
+    assert data["lifetime"]["grid_export"] == round(59.97 + 72.13 + 160.75 + 1.0, 2)
 
 
 async def test_month_with_no_row_yet_is_zero(hass: HomeAssistant):
-    client = _client({"2026": {"code": 200, "data": YEAR[:2]}, "0": {"code": 200, "data": ALL}})
+    # Nothing at all for this month yet, in either view.
+    client = _client({"2026": {"code": 200, "data": YEAR[:2]},
+                      "0": {"code": 200, "data": [ALL[0], _year_total(YEAR[:2], "2026")]}})
     coordinator = HanchuessHistoryCoordinator(hass, _entry(hass), client)
     with patch("custom_components.hanchuess.coordinator.dt_util.now", return_value=NOW):
         data = await coordinator._async_update_data()
@@ -103,7 +111,7 @@ async def test_keeps_previous_figures_when_a_call_fails(hass: HomeAssistant):
         coordinator.data = await coordinator._async_update_data()
         data = await coordinator._async_update_data()
     assert data["month"]["pv"] == 10.5
-    assert data["lifetime"]["pv"] == round(80.07 + 3981.65, 2)
+    assert data["lifetime"]["pv"] == round(80.07 + 85.8 + 116.18 + 10.5, 2)
     assert coordinator.errors == {"2026": "code=100 msg=None", "0": "code=100 msg=None"}
 
 
@@ -191,3 +199,35 @@ def test_translations_cover_history_sensors():
             for metric in HISTORY_METRICS:
                 assert f"{prefix}_{metric}_energy" in sensors, (name, prefix, metric)
         assert "history_interval" in data["options"]["step"]["init"]["data"]
+
+
+
+async def test_first_of_month_before_the_cloud_adds_the_month_row(hass: HomeAssistant):
+    """1 Dec: the month-by-month view has no December row yet, but the
+    all-years view's 2026 row already includes today. Month and Year come
+    from that live row (seen on Dean's system: Monthly read 0.0 all morning)."""
+    year = [_row("2026-11", 123.4, 1107.97, 1100.0, 50.0, 400.0, 380.0)]
+    today = _row("today", 0.58, 15.12, 27.81, 3.37, 18.8, 8.9)
+    live_2026 = _year_total(year + [today], "2026")
+    client = _client({"2026": {"code": 200, "data": year},
+                      "0": {"code": 200, "data": [ALL[0], live_2026]}})
+    coordinator = HanchuessHistoryCoordinator(hass, _entry(hass), client)
+    december = NOW.replace(month=12, day=1)
+    with patch("custom_components.hanchuess.coordinator.dt_util.now", return_value=december):
+        data = await coordinator._async_update_data()
+    assert data["month_key"] == "2026-12"
+    assert data["month"]["load"] == 15.12
+    assert data["month"]["grid_import"] == 27.81
+    assert data["month"]["pv"] == 0.58
+    assert data["year"]["load"] == round(1107.97 + 15.12, 2)  # includes today too
+
+
+async def test_month_never_negative_if_views_disagree(hass: HomeAssistant):
+    # All-years row briefly behind the month rows: Month floors at 0.
+    client = _client({"2026": {"code": 200, "data": YEAR},
+                      "0": {"code": 200, "data": [ALL[0], _row("2026", 1, 1, 1, 1, 1, 1)]}})
+    coordinator = HanchuessHistoryCoordinator(hass, _entry(hass), client)
+    with patch("custom_components.hanchuess.coordinator.dt_util.now", return_value=NOW):
+        data = await coordinator._async_update_data()
+    assert all(v >= 0 for v in data["month"].values())
+    assert data["year"]["pv"] == round(85.8 + 116.18 + 10.5, 2)  # not stepped back to 1

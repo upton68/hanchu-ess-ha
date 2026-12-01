@@ -10,6 +10,16 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
+## [2.12.2] - 2026-12-01
+
+### Fixed
+- **Monthly energy read 0 on the 1st, and Yearly missed that day.** The
+  cloud's month-by-month view has no row for a new month until its first
+  day is over, while its all-years view already includes today. Yearly now
+  comes from the all-years row for this year (never stepping back), and
+  Monthly is Yearly less the months already finished. On other days the
+  figures are the same as before.
+
 ## [2.13.0] - 2026-11-27
 
 ### Changed

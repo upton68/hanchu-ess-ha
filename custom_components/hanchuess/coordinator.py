@@ -716,9 +716,24 @@ class HanchuessHistoryCoordinator(DataUpdateCoordinator):
                 _raise_auth_failed(self.client, "Token expired and refresh failed")
         previous = self.data or {}
         data = {"month_key": month_key, "year_key": year_key}
+        # The all-years view's row for this year is live. The month-by-month
+        # view can lag: on the 1st it has no row for the new month yet (seen
+        # 1 Dec), so this year and this month are worked out from the live
+        # year total, less the months already finished.
+        year_row = [r for r in (all_rows or []) if str(r.get("date")) == year_key]
         if year_rows is not None:
-            data["month"] = _sum_rows([r for r in year_rows if r.get("date") == month_key])
-            data["year"] = _sum_rows(year_rows)
+            finished = _sum_rows([r for r in year_rows if r.get("date") != month_key])
+            if year_row:
+                live, by_month = _sum_rows(year_row), _sum_rows(year_rows)
+                # Whichever is further on, so Yearly never steps back.
+                data["year"] = {name: max(live[name], by_month[name]) for name in HISTORY_FIELDS}
+                data["month"] = {
+                    name: round(max(data["year"][name] - finished[name], 0.0), 2)
+                    for name in HISTORY_FIELDS
+                }
+            else:
+                data["month"] = _sum_rows([r for r in year_rows if r.get("date") == month_key])
+                data["year"] = _sum_rows(year_rows)
         elif previous.get("month_key") == month_key:
             data["month"], data["year"] = previous.get("month"), previous.get("year")
         if all_rows is not None:
