@@ -19,6 +19,10 @@ later versions are tracked here going forward.
   comes from the all-years row for this year (never stepping back), and
   Monthly is Yearly less the months already finished. On other days the
   figures are the same as before.
+- Power readings that arrive without a unit are now taken as watts. Hanchu
+  now always sends real-time power in watts, so the old guess (a value under
+  10 meant kW) could turn a few watts into thousands if the unit fields are
+  ever dropped. Readings marked `kW` are still converted (#88).
 
 ## [2.13.0] - 2026-11-27
 
