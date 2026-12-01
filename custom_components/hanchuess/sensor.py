@@ -324,23 +324,18 @@ STATUS_MAP = {
 def _scale_auto_watt(value, unit=None):
     """Normalise a power reading to watts.
 
-    getDeviceStatus reports each power field in W or kW and, for most fields,
-    carries a sibling ``<field>Unit`` string. When a unit is present we trust it
-    (kW -> *1000, W -> unchanged). When it is absent or unrecognised we fall back
-    to the legacy magnitude heuristic (|value| < 10 assumed to be kW). The
-    fallback only matters for fields the API doesn't tag.
+    getDeviceStatus carries a sibling ``<field>Unit`` string for each power
+    field. A "kW" unit is converted (*1000). Anything else, including a missing
+    or unrecognised unit, is treated as watts: since late 2026 the Hanchu cloud
+    returns real-time power for Home Assistant consistently in W. The old
+    magnitude guess (|value| < 10 assumed kW) is gone, because it turned genuine
+    small readings such as 5 W at sunrise into 5000 W.
     """
     try:
         v = float(value)
     except (ValueError, TypeError):
         return None
-    if unit:
-        u = str(unit).strip().lower()
-        if u == "kw":
-            return round(v * 1000, 1)
-        if u == "w":
-            return round(v, 1)
-    if abs(v) < 10:  # legacy fallback: assume kW for small magnitudes
+    if unit and str(unit).strip().lower() == "kw":
         return round(v * 1000, 1)
     return round(v, 1)
 

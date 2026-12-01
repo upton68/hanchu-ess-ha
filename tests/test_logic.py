@@ -118,11 +118,10 @@ def test_merge_battery_serials_keeps_existing_and_adds_new():
 # ---------------------------------------------------------------------------
 # auto_watt scaling
 #
-# Scaling now trusts the API's per-field `<field>Unit` sibling. The magnitude
-# heuristic below is only the fallback for readings that arrive without a unit.
+# Scaling trusts the API's per-field `<field>Unit` sibling: "kW" is converted,
+# anything else (including no unit at all) is watts. The Hanchu cloud returns
+# real-time power in W since late 2026, so there is no magnitude guess.
 # ---------------------------------------------------------------------------
-
-# --- unit-driven path: scale on the explicit `<field>Unit` field --------------
 
 def test_auto_watt_unit_kw_scaled_to_watts():
     s = _make_sensor(SENSORS["battery_power"], 2.01, unit="kW")
@@ -135,8 +134,7 @@ def test_auto_watt_unit_w_left_as_watts():
 
 
 def test_auto_watt_unit_w_small_value_not_misscaled():
-    # P0-06 hazard resolved: with an explicit "W" unit, a genuine 8 W reading
-    # stays 8 W instead of being scaled to 8000 W.
+    # With an explicit "W" unit, a genuine 8 W reading stays 8 W.
     s = _make_sensor(SENSORS["battery_power"], 8, unit="W")
     assert s.native_value == 8.0
 
@@ -151,35 +149,28 @@ def test_auto_watt_unit_lowercase_kw_scaled():
     assert s.native_value == 2000.0
 
 
-# --- fallback path: no unit field, legacy magnitude heuristic -----------------
+# --- no unit field: treated as watts, never guessed ---------------------------
 
-def test_auto_watt_small_value_scaled_to_watts():
+def test_auto_watt_no_unit_small_value_is_watts():
+    # Previously 5 -> 5000 W (the sunrise/sunset spike from #8). If the API
+    # stops sending unit fields, small readings must stay small.
     s = _make_sensor({"key": "batP", "auto_watt": True}, 5)
-    assert s.native_value == 5000.0
+    assert s.native_value == 5.0
 
 
-def test_auto_watt_large_value_unchanged():
+def test_auto_watt_no_unit_negative_small_value_is_watts():
+    s = _make_sensor({"key": "batP", "auto_watt": True}, -5)
+    assert s.native_value == -5.0
+
+
+def test_auto_watt_no_unit_large_value_unchanged():
     s = _make_sensor({"key": "batP", "auto_watt": True}, 1500)
     assert s.native_value == 1500.0
 
 
-def test_auto_watt_boundary_ten_treated_as_watts():
-    # abs(10) < 10 is False, so 10 is treated as already-watts.
-    s = _make_sensor({"key": "batP", "auto_watt": True}, 10)
-    assert s.native_value == 10.0
-
-
-def test_auto_watt_negative_small_value_scaled():
-    s = _make_sensor({"key": "batP", "auto_watt": True}, -5)
-    assert s.native_value == -5000.0
-
-
-def test_auto_watt_small_value_misscaled_only_without_unit():
-    # The misscale is now confined to the fallback path: a small reading that
-    # arrives WITHOUT a unit field is still assumed to be kW (8 -> 8000 W).
-    # Compare test_auto_watt_unit_w_small_value_not_misscaled.
-    s = _make_sensor({"key": "batP", "auto_watt": True}, 8)
-    assert s.native_value == 8000.0
+def test_auto_watt_unrecognised_unit_is_watts():
+    s = _make_sensor(SENSORS["battery_power"], 8, unit="")
+    assert s.native_value == 8.0
 
 
 def test_load_power_is_raw_watts():
