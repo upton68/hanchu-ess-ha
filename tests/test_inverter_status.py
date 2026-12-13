@@ -192,14 +192,43 @@ async def test_schedule_poll_failure_without_data_raises(hass):
 
 async def test_seed_and_note_written(hass):
     coordinator, _ = _coordinator(hass)
-    coordinator.seed({"WORK_MODE_CMB": "3", "CHG_PWR_LMT": "4000", "TCT_START_1": "0"})
-    assert coordinator.data == {"WORK_MODE_CMB": "3", "TCT_START_1": "0"}
+    coordinator.seed({"WORK_MODE_CMB": "3", "CHG_PWR_LMT": "4000", "TCT_START_1": "0", "OTHER": "1"})
+    assert coordinator.data == {"WORK_MODE_CMB": "3", "CHG_PWR_LMT": "4000", "TCT_START_1": "0"}
     assert coordinator.last_read is not None
 
     read_at = coordinator.last_read
-    coordinator.note_written({"TCT_START_1": "7200", "CHG_PWR_LMT": "3000"})
-    assert coordinator.data == {"WORK_MODE_CMB": "3", "TCT_START_1": "7200"}
+    coordinator.note_written({"TCT_START_1": "7200", "CHG_PWR_LMT": "3000", "OTHER": "2"})
+    assert coordinator.data == {"WORK_MODE_CMB": "3", "CHG_PWR_LMT": "3000", "TCT_START_1": "7200"}
     assert coordinator.last_read == read_at  # a write isn't a read
+
+
+async def test_schedule_poll_reads_every_control_key(hass):
+    """The poll reads every key Read Settings does, in the one call, so it can refresh the controls."""
+    from custom_components.hanchuess.button import ALL_CONTROL_KEYS
+
+    coordinator, client = _coordinator(hass, values={"WORK_MODE_CMB": "3"})
+    await coordinator._async_update_data()
+    assert client.async_iot_get.call_count == 1
+    assert sorted(client.async_iot_get.call_args.args[2]) == sorted(ALL_CONTROL_KEYS)
+
+
+async def test_write_during_a_poll_wins_over_what_the_poll_read(hass):
+    """A poll that read the inverter before a write landed must not put the old value back."""
+    coordinator, client = _coordinator(hass)
+    coordinator.data = {"CHG_PWR_LMT": "4000"}
+
+    async def read_then_write(*_args):
+        coordinator.note_written({"CHG_PWR_LMT": "600"})
+        return {"CHG_PWR_LMT": "4000", "TCT_START_1": "7200"}
+
+    client.async_iot_get = AsyncMock(side_effect=read_then_write)
+    data = await coordinator._async_update_data()
+    assert data == {"CHG_PWR_LMT": "600", "TCT_START_1": "7200"}
+
+    # The next poll starts afresh: what the inverter reports then is used.
+    client.async_iot_get = AsyncMock(return_value={"CHG_PWR_LMT": "3500"})
+    data = await coordinator._async_update_data()
+    assert data["CHG_PWR_LMT"] == "3500"
 
 
 # --- Sensor -----------------------------------------------------------------------

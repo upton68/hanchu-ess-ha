@@ -342,12 +342,12 @@ class HanchuessBatteryCoordinator(DataUpdateCoordinator):
 
 
 class HanchuessScheduleCoordinator(DataUpdateCoordinator):
-    """Polls the inverter's work mode, slots and SOC limits (default 5 min).
+    """Polls the inverter's work mode, power limits, slots and SOC limits (default 5 min).
 
-    Feeds the Inverter Status sensor only. The values are kept in this
-    coordinator rather than written to the control entities, so a poll never
-    overwrites settings the user has staged but not yet written. Auth problems
-    are left to the realtime coordinator; a failed poll keeps the last values.
+    Feeds the Inverter Status sensor, and the control entities through
+    button.sync_polled_values(), which skips any setting staged but not yet
+    written so a poll never overwrites it. Auth problems are left to the
+    realtime coordinator; a failed poll keeps the last values.
     """
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: HanchuessApiClient):
@@ -365,6 +365,9 @@ class HanchuessScheduleCoordinator(DataUpdateCoordinator):
         self.entry = entry
         self.client = client
         self.last_read = None  # when values were last read from the inverter
+        # Settings written while a poll is in flight: the poll may have read the
+        # inverter before the write landed, so these win over what it returns.
+        self._written_during_poll: dict = {}
 
     def seed(self, values: dict) -> None:
         """Use values already read from the inverter (e.g. at startup)."""
@@ -374,12 +377,13 @@ class HanchuessScheduleCoordinator(DataUpdateCoordinator):
             self.async_set_updated_data(seeded)
 
     async def _async_update_data(self) -> dict:
+        self._written_during_poll = {}
         values = await self.client.async_iot_get(
             self.entry.data["sn"], "2", SCHEDULE_KEYS
         )
         if values:
             self.last_read = dt_util.utcnow()
-            return {**(self.data or {}), **values}
+            return {**(self.data or {}), **values, **self._written_during_poll}
         if self.data:
             _LOGGER.debug("[HANCHUESS] Schedule poll returned nothing, keeping last values")
             return self.data
@@ -389,6 +393,7 @@ class HanchuessScheduleCoordinator(DataUpdateCoordinator):
         """Merge settings this integration has just written successfully."""
         written = {k: v for k, v in values.items() if k in SCHEDULE_KEYS}
         if written:
+            self._written_during_poll.update(written)
             self.async_set_updated_data({**(self.data or {}), **written})
 
 

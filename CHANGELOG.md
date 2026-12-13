@@ -10,6 +10,19 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
+### Changed
+- **Control entities now follow changes made elsewhere.** The work mode,
+  power limits, SOC limits and time slots were only read at startup and when
+  Read Settings was pressed, so a change made by Predbat's Hanchu ESS Cloud
+  component, the Hanchu app or the web console wasn't shown. They are now
+  refreshed on every schedule poll (every 5 minutes by default), in the same
+  single iotGet call, which now also reads the charge and discharge power
+  limits and the maximum charge SOC. A setting staged but not yet written is
+  never overwritten. If an automation triggers on these entities changing, it
+  may now fire when a setting is changed elsewhere.
+- Read Settings now also updates the Inverter Status sensor's copy of the
+  schedule.
+
 ## [2.13.1] - 2026-12-01
 
 ### Fixed
