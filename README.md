@@ -54,6 +54,10 @@ avoiding Hanchu's rate limiter.
 
 - **Read Settings** button — calls `iotGet` for all control keys and refreshes
   every control entity's state from the device. Also runs automatically at startup.
+  This is currently the only time the control entities are refreshed: a setting
+  changed by anything else (Predbat's Hanchu ESS Cloud component, the Hanchu app
+  or the web console) isn't shown until you press Read Settings or restart Home
+  Assistant. See [Known Limitations](#known-limitations).
 - **Write Settings** button — flushes all staged changes to the device in one
   `iotSet` call. Retries once on failure; creates a persistent notification if the
   retry also fails, leaving the buffer intact to retry later.
@@ -409,6 +413,8 @@ these settings laid out as in the app.
 
 Whichever setup you use, make sure Hanchu's own Octopus strategy is fully disabled, not just switched off: see the warning in [Weather Optimize and Octopus strategies](#weather-optimize-and-octopus-strategies).
 
+If you run Predbat's component alongside this integration, use this integration for its sensors (SoC, power, energy) and leave the control to Predbat: turn off the bridge script and any automations that write to this integration's controls. This integration's control entities (work mode, power limits, SOC limits and time slots) aren't refreshed when Predbat changes the inverter, so they can show old values; press **Read Settings** to bring them up to date. Predbat plans one charge and one export window and spreads them over the inverter's three charge and three discharge slots itself, using slot 3 for holds, so the Hanchu app is the place to check exactly what is set.
+
 The older setup, which drives Predbat through this integration with a bridge script via Predbat's generic Service API, is kept for existing users in [docs/predbat-bridge.md](docs/predbat-bridge.md), with its `apps.yaml` template in [docs/hanchu_cloud.yaml](docs/hanchu_cloud.yaml).
 
 ## Battery-only Stations
@@ -551,6 +557,11 @@ instructions, CI checks, and the contribution workflow are documented in
   **staged locally** and only written to the device when you press **Write Settings**
   or call `hanchuess.write_settings`. Existing automations that write these entities
   must be updated to add a `hanchuess.write_settings` call after the write sequence.
+- Control entities are read from the device only at startup and when you press
+  **Read Settings**. A change made outside this integration, by Predbat's Hanchu ESS
+  Cloud component, the Hanchu app or the web console, isn't shown in them until then.
+  The [Inverter Status sensor](#inverter-status-sensor) polls the slots and SOC
+  limits separately and does pick such changes up.
 - Weather Optimize and Octopus run in the Hanchu cloud and can conflict with
   battery control from Home Assistant (Predbat, `device_control`, fast charge) if
   both are active. See [Weather Optimize and Octopus strategies](#weather-optimize-and-octopus-strategies).
