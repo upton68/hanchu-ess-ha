@@ -864,6 +864,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: HanchuessConfigEntry) ->
             len(startup_values),
         )
 
+    if entry.runtime_data.control_registry:
+        # Keep the control entities in step with the inverter on each schedule
+        # poll, so a change made elsewhere (Predbat, the Hanchu app) shows up
+        # without pressing Read Settings.
+        from .button import sync_polled_values
+        entry.async_on_unload(
+            schedule_coordinator.async_add_listener(lambda: sync_polled_values(entry))
+        )
+
     pending = entry.data.get("pending_devices", [])
     if pending:
         for item in pending:

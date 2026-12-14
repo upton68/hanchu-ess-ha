@@ -16,7 +16,8 @@ from .strategy_entity import strategy_buttons
 _LOGGER = logging.getLogger(__name__)
 
 # All control keys managed by the staging buffer.
-# Matches the startup iotGet call in __init__.py async_setup_entry.
+# Matches the startup iotGet call in __init__.py async_setup_entry, and the
+# schedule poll, which reads the same keys.
 ALL_CONTROL_KEYS: list[str] = [
     "WORK_MODE_CMB",
     "CHG_PWR_LMT",
@@ -31,6 +32,41 @@ ALL_CONTROL_KEYS: list[str] = [
     "TDT_START_2", "TDT_END_2",
     "TDT_START_3", "TDT_END_3",
 ]
+
+
+def _entity_value(entity):
+    """The value a control entity currently shows, whatever its platform."""
+    return (
+        getattr(entity, "_attr_native_value", None),
+        getattr(entity, "_attr_current_option", None),
+    )
+
+
+def sync_polled_values(entry) -> None:
+    """Refresh the control entities from the latest schedule poll.
+
+    Settings changed outside this integration (Predbat's Hanchu ESS Cloud
+    component, the Hanchu app, the web console) used to show only after Read
+    Settings or a restart. A setting staged but not yet written is skipped, so
+    a poll never overwrites a change waiting for Write Settings. Only an entity
+    whose value actually changed is written to Home Assistant.
+    """
+    runtime = entry.runtime_data
+    schedule = getattr(runtime, "schedule", None)
+    data = getattr(schedule, "data", None) or {}
+    pending = runtime.staging.pending
+    for key, entity in runtime.control_registry.items():
+        if key in pending or data.get(key) is None:
+            continue
+        before = _entity_value(entity)
+        try:
+            entity.apply_value(data[key])
+            if _entity_value(entity) != before:
+                entity.async_write_ha_state()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "[HANCHUESS] sync_polled_values: error applying %s=%s: %s", key, data[key], err
+            )
 
 
 def apply_iot_values(entry, values: dict) -> None:
@@ -109,6 +145,11 @@ class HanchuessReadSettingsButton(ButtonEntity):
             return
         apply_iot_values(self._entry, values)
         self._entry.runtime_data.staging.clear()
+        # Keep the schedule poll's copy in step, so the next sync from it (or a
+        # write elsewhere) does not put back the older values.
+        schedule = getattr(self._entry.runtime_data, "schedule", None)
+        if schedule is not None:
+            schedule.seed(values)
         _LOGGER.info("[HANCHUESS] Read Settings applied %d values and cleared staging", len(values))
 
 

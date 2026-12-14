@@ -40,10 +40,14 @@ MIN_SCHEDULE_INTERVAL = 60            # seconds
 # Weather Optimize and Octopus strategy records (cloud-side, change rarely).
 STRATEGY_INTERVAL = 300               # seconds
 
-# Inverter settings polled for the Inverter Status sensor (work mode, the SOC
-# limits that stop a scheduled charge/discharge, and the six slots).
+# Inverter settings polled for the Inverter Status sensor and the control
+# entities: every key the Read Settings button reads (work mode, power limits,
+# SOC limits and the six slots), in the same single iotGet call.
 SCHEDULE_KEYS = [
     "WORK_MODE_CMB",
+    "CHG_PWR_LMT",
+    "DSCHG_PWR_LMT",
+    "CHG_BAT_SOC_LMT",
     "DTU_AC_CHG_SOC_LMT",
     "DSCHG_BAT_SOC_LMT",
     "TCT_START_1", "TCT_END_1",

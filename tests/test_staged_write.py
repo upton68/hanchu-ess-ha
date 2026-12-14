@@ -17,7 +17,7 @@ from custom_components.hanchuess.staging import SettingsStagingBuffer
 from custom_components.hanchuess.number import HanchuessNumber, NUMBERS
 from custom_components.hanchuess.select import WorkModeSelect
 from custom_components.hanchuess.time import HanchuessTimeSlot, TIME_SLOTS
-from custom_components.hanchuess.button import apply_iot_values, ALL_CONTROL_KEYS
+from custom_components.hanchuess.button import apply_iot_values, sync_polled_values, ALL_CONTROL_KEYS
 
 
 # ---------------------------------------------------------------------------
@@ -402,3 +402,96 @@ async def test_time_change_then_immediate_write_includes_it():
     assert await async_flush_staged(MagicMock(), entry) is True
     client.async_device_control.assert_awaited_once_with("SN1", "2", {"TDT_START_3": 0})
     assert entry.runtime_data.staging.pending == {}
+
+
+# ---------------------------------------------------------------------------
+# sync_polled_values — the schedule poll refreshes the control entities
+# ---------------------------------------------------------------------------
+
+def _registered(entry, *entities):
+    for entity in entities:
+        key = getattr(entity, "_config", {}).get("control_key", "WORK_MODE_CMB")
+        entry.runtime_data.control_registry[key] = entity
+
+
+def test_sync_polled_values_refreshes_controls_changed_elsewhere():
+    """A setting changed outside the integration (Predbat, the Hanchu app) shows on the next poll."""
+    entry = _make_entry()
+    number = _make_number_entity(entry, "CHG_PWR_LMT")
+    sel = _make_select_entity(entry)
+    slot = _make_time_entity(entry, "charge_slot_3_start")
+    _registered(entry, number, sel, slot)
+    entry.runtime_data.schedule.data = {"CHG_PWR_LMT": "600", "WORK_MODE_CMB": "3", "TCT_START_3": 9000}
+
+    sync_polled_values(entry)
+
+    assert number.native_value == 600
+    assert sel.current_option == "User-defined"
+    assert slot.native_value == dt_time(2, 30)
+    number.async_write_ha_state.assert_called_once()
+    sel.async_write_ha_state.assert_called_once()
+    slot.async_write_ha_state.assert_called_once()
+
+
+def test_sync_polled_values_leaves_staged_settings_alone():
+    """A change waiting for Write Settings is not overwritten by a poll."""
+    entry = _make_entry()
+    number = _make_number_entity(entry, "CHG_PWR_LMT")
+    other = _make_number_entity(entry, "DSCHG_PWR_LMT")
+    _registered(entry, number, other)
+    number._attr_native_value = 2500
+    entry.runtime_data.staging.stage("CHG_PWR_LMT", 2500)
+    entry.runtime_data.schedule.data = {"CHG_PWR_LMT": "4000", "DSCHG_PWR_LMT": "3000"}
+
+    sync_polled_values(entry)
+
+    assert number.native_value == 2500
+    number.async_write_ha_state.assert_not_called()
+    assert entry.runtime_data.staging.pending == {"CHG_PWR_LMT": 2500}
+    assert other.native_value == 3000  # unstaged settings are still refreshed
+
+
+def test_sync_polled_values_writes_only_what_changed():
+    """An unchanged value is not written to Home Assistant again, and a key the poll lacks is left as is."""
+    entry = _make_entry()
+    number = _make_number_entity(entry, "CHG_PWR_LMT")
+    slot = _make_time_entity(entry, "charge_slot_1_start")
+    _registered(entry, number, slot)
+    number._attr_native_value = 4000
+    slot._attr_native_value = dt_time(1, 0)
+    entry.runtime_data.schedule.data = {"CHG_PWR_LMT": "4000"}
+
+    sync_polled_values(entry)
+
+    number.async_write_ha_state.assert_not_called()
+    slot.async_write_ha_state.assert_not_called()
+    assert slot.native_value == dt_time(1, 0)
+
+
+def test_sync_polled_values_without_poll_data_does_nothing():
+    entry = _make_entry()
+    number = _make_number_entity(entry, "CHG_PWR_LMT")
+    _registered(entry, number)
+    entry.runtime_data.schedule.data = None
+
+    sync_polled_values(entry)
+
+    number.async_write_ha_state.assert_not_called()
+
+
+async def test_read_settings_updates_the_poll_copy():
+    """Read Settings refreshes the schedule poll's copy too, so a later sync doesn't put older values back."""
+    from custom_components.hanchuess.button import HanchuessReadSettingsButton
+
+    client = MagicMock()
+    client.async_iot_get = AsyncMock(return_value={"CHG_PWR_LMT": "600"})
+    entry = _make_entry(client=client)
+    number = _make_number_entity(entry, "CHG_PWR_LMT")
+    _registered(entry, number)
+    entry.runtime_data.schedule.data = {"CHG_PWR_LMT": "4000"}
+
+    button = HanchuessReadSettingsButton(MagicMock(), entry)
+    await button.async_press()
+
+    assert number.native_value == 600
+    entry.runtime_data.schedule.seed.assert_called_once_with({"CHG_PWR_LMT": "600"})
