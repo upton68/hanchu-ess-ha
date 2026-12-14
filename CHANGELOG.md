@@ -10,6 +10,8 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-12-14
+
 ### Changed
 - **Control entities now follow changes made elsewhere.** The work mode,
   power limits, SOC limits and time slots were only read at startup and when
@@ -776,7 +778,8 @@ act on it straight away must now call `hanchuess.write_settings` after the write
 - Initial fork of the original integration with read-only battery, grid, PV, and
   load sensors and the custom Lovelace card.
 
-[Unreleased]: https://github.com/upton68/hanchu-ess-ha/compare/v2.13.1...HEAD
+[Unreleased]: https://github.com/upton68/hanchu-ess-ha/compare/v2.14.0...HEAD
+[2.14.0]: https://github.com/upton68/hanchu-ess-ha/compare/v2.13.1...v2.14.0
 [2.13.1]: https://github.com/upton68/hanchu-ess-ha/compare/v2.13.0...v2.13.1
 [2.13.0]: https://github.com/upton68/hanchu-ess-ha/compare/v2.12.2...v2.13.0
 [2.12.2]: https://github.com/upton68/hanchu-ess-ha/compare/v2.12.1...v2.12.2
