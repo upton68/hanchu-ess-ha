@@ -4,7 +4,10 @@ Importing the platform modules requires the `homeassistant` package, so the whol
 module skips if it is unavailable.
 """
 from datetime import time as dt_time
+import json
 import math
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -18,7 +21,9 @@ from custom_components.hanchuess.battery import (
     merge_battery_serials,
 )
 from custom_components.hanchuess.sensor import (
+    LOAD_POWER_EPS,
     SENSORS,
+    _config_for_model,
     HanchueSensor,
     _parse_energy_menu,
 )
@@ -750,3 +755,104 @@ def test_pending_sensor_resets_to_zero_after_clear():
 def test_pending_sensor_unique_id():
     sensor, _ = _make_pending_sensor("MYSERIAL")
     assert sensor.unique_id == "MYSERIAL_pending_settings_changes"
+
+
+# ---------------------------------------------------------------------------
+# Load Power on the HESS-HY-S-12K-S (model 29)
+# ---------------------------------------------------------------------------
+
+def _load_power(data):
+    coordinator = MagicMock()
+    coordinator.data = data
+    return HanchueSensor(coordinator, _FakeEntry(), "load_power", LOAD_POWER_EPS).native_value
+
+
+@pytest.mark.parametrize("pv, grid, battery, load_pwr, load_eps", [
+    # Live samples: loadPwr is well above 0 but isn't the house load.
+    (1849.0, 5.0, 989.52, 133.48, 864.48),
+    (1952.0, 53.0, 1090.6, 174.4, 914.4),
+])
+def test_load_power_model_29_matches_the_energy_balance(pv, grid, battery, load_pwr, load_eps):
+    value = _load_power({"loadPwr": load_pwr, "loadEpsPwr": load_eps, "loadEpsPwrUnit": "W"})
+    assert value == pytest.approx(pv + grid - battery, abs=0.1)
+
+
+def test_load_power_model_29_scales_kw():
+    assert _load_power({"loadPwr": 77.0, "loadEpsPwr": 1.04, "loadEpsPwrUnit": "kW"}) == 1040.0
+
+
+@pytest.mark.parametrize("data, expected", [
+    ({"loadPwr": 188.0}, None),
+    ({"loadPwr": 188.0, "loadEpsPwr": "n/a"}, None),
+    ({"loadPwr": 188.0, "loadEpsPwr": 0.0, "loadEpsPwrUnit": "W"}, 0),
+])
+def test_load_power_model_29_never_shows_the_partial_load(data, expected):
+    assert _load_power(data) == expected
+
+
+def test_load_power_eps_is_model_29_only():
+    generic = SENSORS["load_power"]
+    assert generic["key"] == "loadPwr"
+    assert _config_for_model("load_power", generic, SimpleNamespace(code=29)) is LOAD_POWER_EPS
+    for model in (None, SimpleNamespace(code=4), SimpleNamespace(code=28)):
+        assert _config_for_model("load_power", generic, model) is generic
+    assert _config_for_model("pv_power", SENSORS["pv_power"], SimpleNamespace(code=29)) is SENSORS["pv_power"]
+
+
+@pytest.mark.parametrize("code, expected", [(29, 864.48), (4, 133.48)])
+async def test_setup_gives_model_29_the_whole_load(code, expected):
+    from custom_components.hanchuess import sensor
+
+    coordinator = MagicMock()
+    coordinator.data = {"loadPwr": 133.48, "loadEpsPwr": 864.48, "loadEpsPwrUnit": "W"}
+    entry = SimpleNamespace(
+        data={"sn": "SN1", "battery_serials": []},
+        runtime_data=MagicMock(
+            realtime=coordinator, statistics=coordinator, battery=coordinator,
+            history=None, schedule=None,
+            inverter_model=SimpleNamespace(code=code, name="x"),
+        ),
+    )
+    added = []
+    await sensor.async_setup_entry(MagicMock(), entry, added.extend)
+    (load,) = [e for e in added if getattr(e, "_sensor_key", None) == "load_power"]
+    assert load.native_value == pytest.approx(expected, abs=0.1)
+
+
+def test_another_model_gets_the_whole_load_by_adding_its_code(monkeypatch):
+    from custom_components.hanchuess import models
+
+    monkeypatch.setattr(models, "MODELS_LIKE_12K_S", frozenset({28, 29}))
+    config = _config_for_model("load_power", SENSORS["load_power"], models.lookup_inverter_model("28"))
+    assert config is LOAD_POWER_EPS
+
+
+# A status reply captured from a HESS-HY-S-12K-S; serial, station and links are
+# placeholders.
+STATUS_12K = json.loads(
+    (Path(__file__).parent / "fixtures/model29/device_status.json").read_text(encoding="utf-8")
+)["data"]
+
+
+def _captured_status_sensor(name):
+    from custom_components.hanchuess.models import lookup_inverter_model
+
+    coordinator = MagicMock()
+    coordinator.data = STATUS_12K
+    config = _config_for_model(name, SENSORS[name], lookup_inverter_model(STATUS_12K["devModel"]))
+    return HanchueSensor(coordinator, _FakeEntry(), name, config).native_value
+
+
+def test_captured_model_29_status_gives_the_whole_load():
+    load = _captured_status_sensor("load_power")
+    assert load == 1040
+    pv, grid, battery = (STATUS_12K[key] * 1000 for key in ("pvTtPwr", "pwrGridSum", "batP"))
+    assert load == pytest.approx(pv + grid - battery)
+    assert STATUS_12K["loadPwr"] == 77  # what Load Power showed before
+
+
+@pytest.mark.parametrize(
+    "name", sorted(name for name, config in SENSORS.items() if config["key"] in STATUS_12K)
+)
+def test_captured_model_29_status_gives_every_sensor_a_value(name):
+    assert _captured_status_sensor(name) is not None
