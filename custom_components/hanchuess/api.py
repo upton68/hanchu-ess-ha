@@ -468,6 +468,31 @@ class HanchuessApiClient:
             return result.get("data", {})
         return {}
 
+    async def async_platform_iot_get(
+        self,
+        sn: str,
+        dev_type: str,
+        keys: list,
+        language: str = "en",
+    ) -> dict:
+        """Read inverter settings from the web console's endpoint.
+
+        The HESS-HY-S-12K-S answers /app/ha/iotGet with code 100 / data 900001,
+        while this endpoint works with the same token. Returns {} on failure.
+        """
+        payload = _encrypt_payload({"sn": sn, "devType": dev_type, "keys": keys})
+        result = await self._console_post(
+            "/gateway/platform/deviceNew/iotGet", payload, language
+        )
+        if result.get("success") and isinstance(result.get("data"), dict):
+            return result["data"]
+        _LOGGER.debug(
+            "[HANCHUESS] platform iotGet failed: code=%s msg=%s",
+            result.get("code"),
+            result.get("msg"),
+        )
+        return {}
+
     async def async_fast_charge_discharge(self, sn: str, act: int, duration: int) -> dict:
         result = await self._request(
             "/gateway/app/ha/fastChargeDischarge",
