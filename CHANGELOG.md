@@ -10,6 +10,12 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
+### Fixed
+- **Load Power on the HESS-HY-S-12K-S** showed only part of the load (for
+  example 188 W when the house was using 813 W). On this model `loadEpsPwr` is
+  the whole house load and `loadPwr` shows less than that, so Load Power now
+  reads `loadEpsPwr` there. Other models are unchanged.
+
 ### Development
 - The mocked API tests work with aiohttp 3.14, which current Home Assistant
   releases use and aioresponses 0.7.9 doesn't support yet.

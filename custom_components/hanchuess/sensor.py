@@ -25,6 +25,7 @@ from .status import STATUS_OPTIONS, compute_inverter_status
 from .models import (
     battery_model_name,
     inverter_model_name,
+    is_like_12k_s,
     lookup_battery_model,
 )
 from .const import DOMAIN
@@ -117,9 +118,9 @@ SENSORS = {
     },
     "load_power": {
         "key": "loadPwr",
-        # Some models (e.g. HESS-HY-S-12K-S) leave loadPwr at 0 and report the
-        # load only as loadEpsPwr (kW). Elsewhere the two agree, and loadPwr
-        # (W) is the more precise, so it stays first.
+        # Used when loadPwr is missing or 0 and loadEpsPwr isn't. The two match
+        # when nothing is on the EPS output. Models like the HESS-HY-S-12K-S
+        # only read loadEpsPwr (LOAD_POWER_EPS).
         "fallback_key": "loadEpsPwr",
         "fallback_unit_key": "loadEpsPwrUnit",
         "device_class": SensorDeviceClass.POWER,
@@ -714,6 +715,27 @@ def _battery_entities(entry, battery_coordinator) -> list:
     return entities
 
 
+# On models like the HESS-HY-S-12K-S loadEpsPwr is the whole house load (PV +
+# grid - battery). loadPwr is less: in most samples it is what is left after the
+# backup output (epsPPwr).
+LOAD_POWER_EPS = {
+    **SENSORS["load_power"],
+    "key": "loadEpsPwr",
+    "auto_watt": True,
+    "unit_key": "loadEpsPwrUnit",
+    # No fallback: loadPwr would pass off part of the load as all of it.
+    "fallback_key": None,
+    "fallback_unit_key": None,
+}
+
+
+def _config_for_model(sensor_key, config, model):
+    """The sensor config to use for this inverter model."""
+    if sensor_key == "load_power" and is_like_12k_s(model):
+        return LOAD_POWER_EPS
+    return config
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: HanchuessConfigEntry, async_add_entities: AddEntitiesCallback
 ):
@@ -753,11 +775,13 @@ async def async_setup_entry(
     on_unload = getattr(entry, "async_on_unload", None)
     if callable(on_unload):
         on_unload(remove)
+    model = getattr(data, "inverter_model", None)
     for sensor_key, config in SENSORS.items():
         cond_key = config.get("condition_key")
         if cond_key:
             if realtime.data.get(cond_key) != config.get("condition_value"):
                 continue
+        config = _config_for_model(sensor_key, config, model)
         entities.append(HanchueSensor(realtime, entry, sensor_key, config))
     for sensor_key, config in STATISTICS_SENSORS.items():
         cond_key = config.get("condition_key")
