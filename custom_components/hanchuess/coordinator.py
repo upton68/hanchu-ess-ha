@@ -13,6 +13,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from .api import HanchuessApiClient, ReauthRequired
 from .battery import battery_dev_ids, rack_battery_values, station_battery_values
 from .energy import BatteryEnergyState, add_samples
+from .settings_12k import PLATFORM_SETTING_KEYS
 from .staging import SettingsStagingBuffer
 from .strategy import (
     KINDS as STRATEGY_KINDS,
@@ -167,6 +168,46 @@ class HanchuessStatisticsCoordinator(DataUpdateCoordinator):
             self.hass.config_entries.async_update_entry(
                 entry, data={**entry.data, "token": token}
             )
+
+
+class HanchuessSettingsCoordinator(DataUpdateCoordinator):
+    """Polls the HESS-HY-S-12K-S's own settings (default 5 min).
+
+    Takes the place of the schedule poll on that model and uses its interval.
+    Auth problems are left to the realtime coordinator; a failed poll keeps
+    the last values.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: HanchuessApiClient):
+        interval = max(
+            int(entry.options.get(CONF_SCHEDULE_INTERVAL, DEFAULT_SCHEDULE_INTERVAL)),
+            MIN_SCHEDULE_INTERVAL,
+        )
+        super().__init__(
+            hass,
+            _LOGGER,
+            name="hanchuess_settings",
+            config_entry=entry,
+            update_interval=timedelta(seconds=interval),
+        )
+        self.entry = entry
+        self.client = client
+        self.last_read = None  # when values were last read from the inverter
+
+    async def _async_update_data(self) -> dict:
+        values = await self.client.async_platform_iot_get(
+            self.entry.data["sn"],
+            "2",
+            PLATFORM_SETTING_KEYS,
+            language=self.hass.config.language or "en",
+        )
+        if values:
+            self.last_read = dt_util.utcnow()
+            return {**(self.data or {}), **values}
+        if self.data:
+            _LOGGER.debug("[HANCHUESS] Settings poll returned nothing, keeping last values")
+            return self.data
+        raise UpdateFailed("Failed to read inverter settings")
 
 
 class HanchuessBatteryCoordinator(DataUpdateCoordinator):

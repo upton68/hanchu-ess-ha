@@ -10,6 +10,24 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
+### Added
+- **HESS-HY-S-12K-S settings, read-only.** This model doesn't answer the
+  settings call the other models use and has its own settings, which now show
+  as diagnostic sensors with a Settings Last Refresh sensor. They are read
+  at startup, on every schedule poll (every 5 minutes by default) and by Read
+  Settings, and a failed read keeps the last values. See
+  [docs/hess-hy-s-12k-s.md](docs/hess-hy-s-12k-s.md).
+
+### Changed
+- On the HESS-HY-S-12K-S, the generic settings controls, Write Settings, Pending
+  Changes, Fast Charge/Discharge and the Weather Optimize and Octopus entities
+  are no longer created, and `device_control`, `write_settings`, `fast_charge`
+  and the energy card's write commands are refused. The settings controls
+  showed no real values there (time slots always read 00:00) and would have
+  sent settings meant for other models. Home Assistant shows the old entities
+  as unavailable until you delete them, and automations that use them need
+  changing. Other models are unchanged.
+
 ### Fixed
 - **Load Power on the HESS-HY-S-12K-S** showed only part of the load (for
   example 188 W when the house was using 813 W). On this model `loadEpsPwr` is

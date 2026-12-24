@@ -10,6 +10,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .models import inverter_model_name
 from .const import DOMAIN
+from .settings_12k import is_12k_s
 from . import HanchuessConfigEntry
 from .strategy_entity import strategy_buttons
 
@@ -94,6 +95,10 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: HanchuessConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """Set up Read Settings and Write Settings button entities."""
+    if is_12k_s(entry):
+        # Settings are read-only on this model, so there is nothing to write.
+        async_add_entities([HanchuessReadSettingsButton(hass, entry)])
+        return
     async_add_entities([
         HanchuessReadSettingsButton(hass, entry),
         HanchuessWriteSettingsButton(hass, entry),
@@ -134,6 +139,24 @@ class HanchuessReadSettingsButton(ButtonEntity):
         client = self._entry.runtime_data.realtime.client
         _LOGGER.info("[HANCHUESS] Read Settings pressed for %s", inverter_serial_number)
         try:
+            if is_12k_s(self._entry):
+                coordinator = self._entry.runtime_data.settings
+                if coordinator is None:
+                    _LOGGER.error(
+                        "[HANCHUESS] Read Settings has no settings coordinator"
+                    )
+                    return
+                previous_read = coordinator.last_read
+                await coordinator.async_refresh()
+                if coordinator.last_read == previous_read:
+                    _LOGGER.warning("[HANCHUESS] Read Settings returned empty response")
+                    return
+                _LOGGER.info(
+                    "[HANCHUESS] Read Settings refreshed %d values at %s",
+                    len(coordinator.data or {}),
+                    coordinator.last_read,
+                )
+                return
             values = await client.async_iot_get(
                 inverter_serial_number, "2", ALL_CONTROL_KEYS
             )

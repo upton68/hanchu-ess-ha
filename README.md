@@ -233,6 +233,24 @@ in again by itself if the Hanchu cloud rejects its session (see
 integrations, they are kept in Home Assistant's own config storage, and they are
 redacted from diagnostics files.
 
+### HESS-HY-S-12K-S settings
+
+The HESS-HY-S-12K-S (model code 29) exposes a different settings schema from
+the generic Hanchu HA control API. On this model, `/app/ha/iotGet` can return
+code `100` / data `900001`, while the same HA-scoped token succeeds against
+the encrypted `/platform/deviceNew/iotGet` endpoint.
+
+For model 29 the integration therefore reads the platform settings schema and
+exposes those values as **read-only diagnostic sensors**, read at startup, on
+every schedule poll and by Read Settings. The generic Work
+Mode, number, time-slot, Write Settings and Fast Charge/Discharge controls are
+not created for this model, nor are the Weather Optimize and Octopus ones, and
+`device_control` and `fast_charge` are refused. This is intentional: the 12K-S
+menu exposes separate Hybrid grid mode, Battery energy manage, PV energy manage,
+timed charge/discharge enables, and per-period limits whose semantics do not map
+safely to the generic writable controls. Only this model was tested; see
+[docs/hess-hy-s-12k-s.md](docs/hess-hy-s-12k-s.md) for the reasons and the details.
+
 ### First-time setup
 
 If your Hanchu account doesn't list any devices (this happens on some
@@ -311,7 +329,7 @@ After initial setup, polling intervals and fast charge duration can be adjusted 
 | Energy history poll interval | 3600s | 900–86400s | How often the Monthly, Yearly and Lifetime energy sensors are updated |
 | Battery energy poll interval | 300s | 60–3600s | How often per-battery Charge/Discharge Today and Total are updated (also on battery-only stations) |
 | Fast charge duration | 60 min | 5–240 min | Default duration when triggering fast charge/discharge |
-| Inverter status schedule poll interval | 300s | 60–3600s | How often the inverter's work mode, slots and SOC limits are read for the Inverter Status sensor |
+| Inverter status schedule poll interval | 300s | 60–3600s | How often the inverter's work mode, slots and SOC limits are read for the Inverter Status sensor. On the HESS-HY-S-12K-S, how often its settings are read |
 
 ## Weather Optimize and Octopus strategies
 
