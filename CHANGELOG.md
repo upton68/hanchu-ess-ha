@@ -10,6 +10,10 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
+### Development
+- The mocked API tests work with aiohttp 3.14, which current Home Assistant
+  releases use and aioresponses 0.7.9 doesn't support yet.
+
 ## [2.14.0] - 2026-12-14
 
 ### Changed
