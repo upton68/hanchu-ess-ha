@@ -10,6 +10,10 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
+## [2.15.0-beta.1] - 2026-12-24
+
+Beta for the HESS-HY-S-12K-S (model 29), #92, by @bryannoakes.
+
 ### Added
 - **HESS-HY-S-12K-S settings, read-only.** This model doesn't answer the
   settings call the other models use and has its own settings, which now show
