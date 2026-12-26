@@ -96,6 +96,17 @@ def lookup_inverter_model(dev_model: Any) -> InverterModel | None:
     return INVERTER_MODELS.get(code)
 
 
+# Models that work like the HESS-HY-S-12K-S: their own settings instead of the
+# generic ones, and the whole house load in loadEpsPwr. The HESS-HY-S-6K-S (28)
+# is probably the same: add its code here once an owner confirms both.
+MODELS_LIKE_12K_S = frozenset({29})
+
+
+def is_like_12k_s(model: InverterModel | None) -> bool:
+    """Whether this inverter model works like the HESS-HY-S-12K-S."""
+    return getattr(model, "code", None) in MODELS_LIKE_12K_S
+
+
 def apply_model_power_limits(
     number_limits: dict, model: InverterModel | None
 ) -> list[tuple[str, float, float]]:

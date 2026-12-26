@@ -25,9 +25,11 @@ from .status import STATUS_OPTIONS, compute_inverter_status
 from .models import (
     battery_model_name,
     inverter_model_name,
+    is_like_12k_s,
     lookup_battery_model,
 )
 from .const import DOMAIN
+from .settings_12k import SETTING_SENSORS, decode_setting_value, is_12k_s
 from . import HanchuessConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -117,9 +119,9 @@ SENSORS = {
     },
     "load_power": {
         "key": "loadPwr",
-        # Some models (e.g. HESS-HY-S-12K-S) leave loadPwr at 0 and report the
-        # load only as loadEpsPwr (kW). Elsewhere the two agree, and loadPwr
-        # (W) is the more precise, so it stays first.
+        # Used when loadPwr is missing or 0 and loadEpsPwr isn't. The two match
+        # when nothing is on the EPS output. Models like the HESS-HY-S-12K-S
+        # only read loadEpsPwr (LOAD_POWER_EPS).
         "fallback_key": "loadEpsPwr",
         "fallback_unit_key": "loadEpsPwrUnit",
         "device_class": SensorDeviceClass.POWER,
@@ -714,6 +716,27 @@ def _battery_entities(entry, battery_coordinator) -> list:
     return entities
 
 
+# On models like the HESS-HY-S-12K-S loadEpsPwr is the whole house load (PV +
+# grid - battery). loadPwr is less: in most samples it is what is left after the
+# backup output (epsPPwr).
+LOAD_POWER_EPS = {
+    **SENSORS["load_power"],
+    "key": "loadEpsPwr",
+    "auto_watt": True,
+    "unit_key": "loadEpsPwrUnit",
+    # No fallback: loadPwr would pass off part of the load as all of it.
+    "fallback_key": None,
+    "fallback_unit_key": None,
+}
+
+
+def _config_for_model(sensor_key, config, model):
+    """The sensor config to use for this inverter model."""
+    if sensor_key == "load_power" and is_like_12k_s(model):
+        return LOAD_POWER_EPS
+    return config
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: HanchuessConfigEntry, async_add_entities: AddEntitiesCallback
 ):
@@ -753,11 +776,13 @@ async def async_setup_entry(
     on_unload = getattr(entry, "async_on_unload", None)
     if callable(on_unload):
         on_unload(remove)
+    model = getattr(data, "inverter_model", None)
     for sensor_key, config in SENSORS.items():
         cond_key = config.get("condition_key")
         if cond_key:
             if realtime.data.get(cond_key) != config.get("condition_value"):
                 continue
+        config = _config_for_model(sensor_key, config, model)
         entities.append(HanchueSensor(realtime, entry, sensor_key, config))
     for sensor_key, config in STATISTICS_SENSORS.items():
         cond_key = config.get("condition_key")
@@ -765,10 +790,23 @@ async def async_setup_entry(
             if statistics.data.get(cond_key) != config.get("condition_value"):
                 continue
         entities.append(HanchueSensor(statistics, entry, sensor_key, config))
+    if is_12k_s(entry):
+        for setting_key, config in SETTING_SENSORS.items():
+            entities.append(
+                HanchuessReadOnlySettingSensor(
+                    data.settings,
+                    entry,
+                    setting_key,
+                    config,
+                )
+            )
+        entities.append(HanchuessSettingsLastRefreshSensor(data.settings, entry))
     entities.extend(_battery_entities(entry, battery_coordinator))
     async_add_entities(entities)
-    # Add the pending settings count sensor (no coordinator — driven by staging buffer)
-    async_add_entities([HanchuessSettingsPendingSensor(entry)])
+    # Generic staged settings do not apply to model 29; expose the pending
+    # sensor only on models that use the generic writable schema.
+    if not is_12k_s(entry):
+        async_add_entities([HanchuessSettingsPendingSensor(entry)])
     # Static model/rating sensors, resolved once at setup from devModel
     async_add_entities(
         [
@@ -777,6 +815,84 @@ async def async_setup_entry(
             HanchuessModelSensor(entry, "battery_power_max"),
         ]
     )
+
+
+class HanchuessReadOnlySettingSensor(CoordinatorEntity, SensorEntity):
+    """Read-only model-29 setting backed by the settings coordinator."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, entry, setting_key: str, config: dict):
+        super().__init__(coordinator)
+        self._entry = entry
+        self._setting_key = setting_key
+        self._config = config
+        inverter_serial_number = entry.data["sn"]
+        self._attr_unique_id = f"{inverter_serial_number}_setting_{setting_key}"
+        self._attr_name = config["name"]
+        self._attr_icon = config.get("icon")
+        if config.get("unit"):
+            self._attr_native_unit_of_measurement = config["unit"]
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        inverter_serial_number = self._entry.data["sn"]
+        return DeviceInfo(
+            identifiers={(DOMAIN, inverter_serial_number)},
+            name=f"Hanchuess {inverter_serial_number}",
+            manufacturer="Hanchu",
+            model=inverter_model_name(self._entry),
+        )
+
+    @property
+    def native_value(self):
+        data = self.coordinator.data or {}
+        return decode_setting_value(
+            self._setting_key,
+            data.get(self._setting_key),
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {
+            "source": "gateway/platform/deviceNew/iotGet",
+            "read_only": True,
+            "platform_key": self._setting_key,
+        }
+
+
+class HanchuessSettingsLastRefreshSensor(CoordinatorEntity, SensorEntity):
+    """Diagnostic timestamp for the most recent successful model-29 settings read."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Settings Last Refresh"
+    _attr_icon = "mdi:clock-check-outline"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator, entry):
+        super().__init__(coordinator)
+        self._entry = entry
+        self._attr_unique_id = f"{entry.data['sn']}_settings_last_refresh"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        inverter_serial_number = self._entry.data["sn"]
+        return DeviceInfo(
+            identifiers={(DOMAIN, inverter_serial_number)},
+            name=f"Hanchuess {inverter_serial_number}",
+            manufacturer="Hanchu",
+            model=inverter_model_name(self._entry),
+        )
+
+    @property
+    def native_value(self):
+        return self.coordinator.last_read
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {"key_count": len(self.coordinator.data or {})}
 
 
 class HanchueSensor(CoordinatorEntity, SensorEntity):

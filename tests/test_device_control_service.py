@@ -143,7 +143,8 @@ async def test_device_control_service_failure_does_not_sync_entities():
         result = await async_device_control_service(MagicMock(), _make_call())
 
     assert result == {"success": False, "message": "Device error"}
-    mock_find_entry.assert_not_called()
+    # The model-29 write guard looks the entry up once; the success-path sync must not.
+    assert mock_find_entry.call_count == 1
     mock_apply.assert_not_called()
 
 
@@ -217,3 +218,69 @@ async def test_device_control_service_registered_with_optional_response():
         call_args.kwargs.get("supports_response"),
         *call_args.args[4:],
     )
+
+
+@pytest.mark.parametrize("dev_type", ["1", "2", "02", "", "3", " 2"])
+async def test_device_control_blocked_for_model_29_whatever_dev_type(dev_type):
+    # The generic /app/ha/iotSet path must be unreachable for model 29 no matter
+    # what dev_type the caller supplies.
+    coordinator = MagicMock()
+    coordinator.client.async_device_control = AsyncMock()
+    entry = _make_entry()
+    entry.runtime_data.inverter_model.code = 29
+
+    with patch(
+        "custom_components.hanchuess._find_realtime_coordinator",
+        return_value=coordinator,
+    ), patch("custom_components.hanchuess._find_entry", return_value=entry):
+        result = await async_device_control_service(
+            MagicMock(), _make_call(dev_type=dev_type)
+        )
+
+    assert result["success"] is False
+    coordinator.client.async_device_control.assert_not_awaited()
+
+
+@pytest.mark.parametrize("code, sent", [(29, False), (4, True)])
+async def test_fast_charge_service_is_blocked_for_model_29_only(code, sent):
+    hass = MagicMock()
+    hass.data = {}
+    await async_setup(hass, {})
+    (handler,) = [
+        c.args[2]
+        for c in hass.services.async_register.call_args_list
+        if c.args[:2] == (DOMAIN, "fast_charge")
+    ]
+    coordinator = MagicMock()
+    coordinator.client.async_fast_charge_discharge = AsyncMock(return_value={"success": True})
+    entry = _make_entry()
+    entry.runtime_data.inverter_model.code = code
+    with patch(
+        "custom_components.hanchuess._find_realtime_coordinator", return_value=coordinator
+    ), patch("custom_components.hanchuess._find_entry", return_value=entry):
+        await handler(SimpleNamespace(data={"sn": "SN1", "act": 1, "duration": 600}))
+    assert coordinator.client.async_fast_charge_discharge.await_count == int(sent)
+
+
+@pytest.mark.parametrize("data", [{"sn": "SN1"}, {}])
+@pytest.mark.parametrize("code, sent", [(29, False), (4, True)])
+async def test_write_settings_service_is_blocked_for_model_29_only(code, sent, data):
+    hass = MagicMock()
+    hass.data = {}
+    await async_setup(hass, {})
+    (handler,) = [
+        c.args[2]
+        for c in hass.services.async_register.call_args_list
+        if c.args[:2] == (DOMAIN, "write_settings")
+    ]
+    entry = _make_entry()
+    entry.runtime_data.inverter_model.code = code
+    entry.runtime_data.staging.stage("CHG_PWR_LMT", 2000)
+    send = AsyncMock(return_value={"success": True})
+    entry.runtime_data.realtime.client.async_device_control = send
+    with patch("custom_components.hanchuess._find_entry", return_value=entry), patch(
+        "custom_components.hanchuess._iter_entry_runtime_data",
+        return_value=[(entry, entry.runtime_data)],
+    ), patch("custom_components.hanchuess.persistent_notification.async_create"):
+        await handler(SimpleNamespace(data=data))
+    assert send.await_count == int(sent)

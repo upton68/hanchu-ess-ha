@@ -10,6 +10,38 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
+## [2.15.0-beta.1] - 2026-12-24
+
+Beta for the HESS-HY-S-12K-S (model 29), #92, by @bryannoakes.
+
+### Added
+- **HESS-HY-S-12K-S settings, read-only.** This model doesn't answer the
+  settings call the other models use and has its own settings, which now show
+  as diagnostic sensors with a Settings Last Refresh sensor. They are read
+  at startup, on every schedule poll (every 5 minutes by default) and by Read
+  Settings, and a failed read keeps the last values. See
+  [docs/hess-hy-s-12k-s.md](docs/hess-hy-s-12k-s.md).
+
+- The manifest declares the integration's category, `energy.solar_batteries`,
+  as Home Assistant and HACS now ask, so it can be found under Solar &
+  batteries when browsing integrations by category.
+
+### Changed
+- On the HESS-HY-S-12K-S, the generic settings controls, Write Settings, Pending
+  Changes, Fast Charge/Discharge and the Weather Optimize and Octopus entities
+  are no longer created, and `device_control`, `write_settings`, `fast_charge`
+  and the energy card's write commands are refused. The settings controls
+  showed no real values there (time slots always read 00:00) and would have
+  sent settings meant for other models. Home Assistant shows the old entities
+  as unavailable until you delete them, and automations that use them need
+  changing. Other models are unchanged.
+
+### Fixed
+- **Load Power on the HESS-HY-S-12K-S** showed only part of the load (for
+  example 188 W when the house was using 813 W). On this model `loadEpsPwr` is
+  the whole house load and `loadPwr` shows less than that, so Load Power now
+  reads `loadEpsPwr` there. Other models are unchanged.
+
 ### Development
 - The mocked API tests work with aiohttp 3.14, which current Home Assistant
   releases use and aioresponses 0.7.9 doesn't support yet.
