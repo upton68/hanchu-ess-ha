@@ -1,6 +1,7 @@
 {
     "domain": "hanchuess",
     "name": "Hanchuess",
+    "categories": ["energy.solar_batteries"],
     "codeowners": ["@upton68"],
     "config_flow": true,
     "dependencies": ["frontend", "http", "websocket_api"],

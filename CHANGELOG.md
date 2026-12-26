@@ -22,6 +22,10 @@ Beta for the HESS-HY-S-12K-S (model 29), #92, by @bryannoakes.
   Settings, and a failed read keeps the last values. See
   [docs/hess-hy-s-12k-s.md](docs/hess-hy-s-12k-s.md).
 
+- The manifest declares the integration's category, `energy.solar_batteries`,
+  as Home Assistant and HACS now ask, so it can be found under Solar &
+  batteries when browsing integrations by category.
+
 ### Changed
 - On the HESS-HY-S-12K-S, the generic settings controls, Write Settings, Pending
   Changes, Fast Charge/Discharge and the Weather Optimize and Octopus entities
