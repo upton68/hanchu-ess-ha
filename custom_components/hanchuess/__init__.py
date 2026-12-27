@@ -20,12 +20,14 @@ from .const import (
     BATTERY_ONLY_PLATFORMS,
     MODE_BATTERY_ONLY,
 )
+from .settings_12k import PLATFORM_SETTING_KEYS, is_12k_s
 from .api import HanchuessApiClient
 from .battery import battery_dev_ids, merge_battery_serials, station_summary
 from .models import (
     DEFAULT_MODEL_NAME,
     InverterModel,
     apply_model_power_limits,
+    is_like_12k_s,
     lookup_inverter_model,
 )
 from .coordinator import (
@@ -37,6 +39,7 @@ from .coordinator import (
     HanchuessHistoryCoordinator,
     HanchuessStrategyCoordinator,
     energy_store_key,
+    HanchuessSettingsCoordinator,
 )
 from .staging import SettingsStagingBuffer
 from .strategy_entity import card_entity_keys
@@ -110,6 +113,8 @@ class HanchuessData:
     station_summary: dict | None = None
     # Weather Optimize and Octopus strategy records and their staging.
     strategy: HanchuessStrategyCoordinator | None = None
+    # HESS-HY-S-12K-S settings, which have their own schema; None elsewhere.
+    settings: HanchuessSettingsCoordinator | None = None
 
 
 def is_battery_only(entry) -> bool:
@@ -155,12 +160,71 @@ def _find_entry(hass: HomeAssistant, sn: str | None = None):
     return None
 
 
+def _resolve_inverter_model(hass, entry, dev_model):
+    """Identify the model from the status ``devModel``.
+
+    A status response without a usable ``devModel`` must not make a known
+    HESS-HY-S-12K-S look unrecognised (that would re-enable the generic write
+    paths), so a 12K-S identified earlier is remembered in the config entry
+    and used when the code is missing or unknown.
+    """
+    remembered = entry.data.get("dev_model")
+    model = lookup_inverter_model(dev_model) or lookup_inverter_model(remembered)
+    if is_like_12k_s(model) and remembered != model.code:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "dev_model": model.code}
+        )
+    return model
+
+
+def _reload_when_12k_identified(hass, entry, coordinator) -> None:
+    """Reload once if an inverter set up without a known model is a 12K-S after all.
+
+    Without this, a first status response that omits ``devModel`` would leave the
+    generic controls in place until the next restart.
+    """
+
+    reloading = False
+
+    @callback
+    def _check() -> None:
+        nonlocal reloading
+        if reloading:
+            return
+        dev_model = (coordinator.data or {}).get("devModel")
+        model = _resolve_inverter_model(hass, entry, dev_model)
+        if is_like_12k_s(model):
+            reloading = True
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    # Unloading removes the listener. Removing it twice makes the unload fail.
+    entry.async_on_unload(coordinator.async_add_listener(_check))
+
+
 async def async_flush_staged(hass: HomeAssistant, entry) -> bool:
     """Flush all staged settings for ``entry`` to the device in one iotSet call.
 
     Returns True on success, False on failure.  On double failure a persistent
     notification is created and the buffer is left intact so the user can retry.
     """
+    if is_12k_s(entry):
+        _LOGGER.error(
+            "[HANCHUESS] Generic settings writes are disabled for this inverter model"
+        )
+        try:
+            persistent_notification.async_create(
+                hass,
+                title="Hanchuess — Settings Write Blocked",
+                message=(
+                    "Generic settings writes are disabled for this inverter model. "
+                    "It has its own settings, which are shown read-only."
+                ),
+                notification_id=f"hanchuess_write_blocked_{entry.data['sn']}",
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("[HANCHUESS] Could not create write-block notification: %s", err)
+        return False
+
     staging = entry.runtime_data.staging
     snapshot = staging.snapshot()
     if not snapshot:
@@ -238,6 +302,17 @@ async def async_device_control_service(hass: HomeAssistant, call: ServiceCall) -
     if not coordinator:
         message = f"Device {inverter_serial_number} not found"
         _LOGGER.error("[HANCHUESS] device_control: %s", message)
+        return {"success": False, "message": message}
+
+    entry = _find_entry(hass, inverter_serial_number)
+    # Blocked on the target's model alone: a caller-supplied dev_type must never
+    # decide whether the generic /app/ha/iotSet path is reachable.
+    if is_12k_s(entry):
+        message = (
+            "Generic settings writes are disabled for this inverter model: it uses "
+            "different settings, which are shown read-only."
+        )
+        _LOGGER.error("[HANCHUESS] device_control blocked: %s", message)
         return {"success": False, "message": message}
 
     result = await coordinator.client.async_device_control(
@@ -405,6 +480,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             )
             return
 
+        entry = _find_entry(hass, inverter_serial_number)
+        if is_12k_s(entry):
+            _LOGGER.error(
+                "[HANCHUESS] fast_charge blocked: not supported on this inverter model"
+            )
+            return
+
         result = await coordinator.client.async_fast_charge_discharge(
             inverter_serial_number, act, duration
         )
@@ -473,8 +555,25 @@ async def ws_iot_get(hass, connection, msg):
             msg["id"], "not_found", f"Device {inverter_serial_number} not found"
         )
         return
-    result = await coordinator.client.async_iot_get(inverter_serial_number, dev_type, keys)
     entry = _find_entry(hass, inverter_serial_number)
+    if is_12k_s(entry):
+        # This endpoint isn't limited to the HA settings and any signed-in user
+        # can send this command, so only the settings shown as sensors are read.
+        keys = [key for key in keys if key in PLATFORM_SETTING_KEYS]
+        result = {}
+        if keys:
+            values = await coordinator.client.async_platform_iot_get(
+                inverter_serial_number,
+                "2",
+                keys,
+                language=hass.config.language or "en",
+            )
+            result = {key: values[key] for key in keys if key in values}
+        connection.send_result(msg["id"], result)
+        return
+    result = await coordinator.client.async_iot_get(
+        inverter_serial_number, dev_type, keys
+    )
     if entry is not None:
         from .button import apply_iot_values
 
@@ -512,6 +611,15 @@ async def ws_iot_set(hass, connection, msg):
             msg["id"], "not_found", f"Device {inverter_serial_number} not found"
         )
         return
+    entry = _find_entry(hass, inverter_serial_number)
+    if is_12k_s(entry):
+        connection.send_error(
+            msg["id"],
+            "unsupported_model_write",
+            "Generic settings writes are disabled for this inverter model",
+        )
+        return
+
     result = await coordinator.client.async_device_control(
         inverter_serial_number, dev_type, value
     )
@@ -549,6 +657,15 @@ async def ws_fast_charge(hass, connection, msg):
             msg["id"], "not_found", f"Device {inverter_serial_number} not found"
         )
         return
+    entry = _find_entry(hass, inverter_serial_number)
+    if is_12k_s(entry):
+        connection.send_error(
+            msg["id"],
+            "unsupported_model_write",
+            "Fast charge/discharge is not supported on this inverter model",
+        )
+        return
+
     result = await coordinator.client.async_fast_charge_discharge(
         inverter_serial_number, msg["act"], msg["duration"]
     )
@@ -766,7 +883,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HanchuessConfigEntry) ->
     # 3 kW to 10 kW alike), so where the model table knows the battery
     # maximum it overrides the menu. Unknown codes keep the menu values.
     dev_model = (coordinator.data or {}).get("devModel")
-    inverter_model = lookup_inverter_model(dev_model)
+    inverter_model = _resolve_inverter_model(hass, entry, dev_model)
     if inverter_model is None:
         _LOGGER.info(
             "[HANCHUESS] Inverter model not recognised (devModel=%r); "
@@ -795,29 +912,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: HanchuessConfigEntry) ->
                 menu_max,
             )
 
-    # Fetch all current values in one iotGet call — relies on the API
-    # client's own internal retry/timeout handling (see api.py)
+    # Model 29 has its own settings coordinator, which reads them now, on every
+    # poll and on Read Settings. If this first read fails it carries on without
+    # them and the next poll fills them in.
+    settings_coordinator = None
+    if is_like_12k_s(inverter_model):
+        settings_coordinator = HanchuessSettingsCoordinator(hass, entry, client)
     startup_values = {}
     try:
-        startup_values = await client.async_iot_get(
-            inverter_serial_number,
-            "2",
-            [
-                "WORK_MODE_CMB",
-                "CHG_PWR_LMT",
-                "DSCHG_PWR_LMT",
-                "CHG_BAT_SOC_LMT",
-                "DSCHG_BAT_SOC_LMT",
-                "DTU_AC_CHG_SOC_LMT",
-                "TCT_START_1", "TCT_END_1",
-                "TCT_START_2", "TCT_END_2",
-                "TCT_START_3", "TCT_END_3",
-                "TDT_START_1", "TDT_END_1",
-                "TDT_START_2", "TDT_END_2",
-                "TDT_START_3", "TDT_END_3",
-            ]
-        )
-        _LOGGER.info("[HANCHUESS] Startup values fetched: %s", startup_values)
+        if settings_coordinator is not None:
+            await settings_coordinator.async_refresh()
+            startup_values = settings_coordinator.data or {}
+            _LOGGER.info(
+                "[HANCHUESS] Loaded %d of this inverter model's own settings",
+                len(startup_values),
+            )
+        else:
+            startup_values = await client.async_iot_get(
+                inverter_serial_number,
+                "2",
+                [
+                    "WORK_MODE_CMB",
+                    "CHG_PWR_LMT",
+                    "DSCHG_PWR_LMT",
+                    "CHG_BAT_SOC_LMT",
+                    "DSCHG_BAT_SOC_LMT",
+                    "DTU_AC_CHG_SOC_LMT",
+                    "TCT_START_1", "TCT_END_1",
+                    "TCT_START_2", "TCT_END_2",
+                    "TCT_START_3", "TCT_END_3",
+                    "TDT_START_1", "TDT_END_1",
+                    "TDT_START_2", "TDT_END_2",
+                    "TDT_START_3", "TDT_END_3",
+                ],
+            )
+            _LOGGER.info("[HANCHUESS] Startup values fetched: %s", startup_values)
     except Exception as err:
         _LOGGER.warning("[HANCHUESS] Could not fetch startup values: %s", err)
         
@@ -832,16 +961,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: HanchuessConfigEntry) ->
 
     # Seed the schedule cache from the startup read so the status sensor is
     # right immediately and the first extra iotGet waits a full interval.
-    schedule_coordinator = HanchuessScheduleCoordinator(hass, entry, client)
-    if startup_values:
-        schedule_coordinator.seed(startup_values)
-    else:
-        await schedule_coordinator.async_refresh()
+    # Model 29 has no generic schedule keys: /app/ha/iotGet does not answer for it,
+    # so its settings coordinator is polled instead (the status sensor then uses the
+    # realtime data only).
+    schedule_coordinator = None
+    if settings_coordinator is None:
+        schedule_coordinator = HanchuessScheduleCoordinator(hass, entry, client)
+        if startup_values:
+            schedule_coordinator.seed(startup_values)
+        else:
+            await schedule_coordinator.async_refresh()
 
     entry.runtime_data = HanchuessData(
         realtime=coordinator,
         statistics=stats_coordinator,
         battery=battery_coordinator,
+        settings=settings_coordinator,
         number_limits=number_limits,
         startup_values=startup_values,
         staging=SettingsStagingBuffer(),
@@ -851,12 +986,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: HanchuessConfigEntry) ->
         schedule=schedule_coordinator,
         energy=_start_energy(hass, entry, client, battery_coordinator),
         history=_start_history(hass, entry, client),
-        strategy=HanchuessStrategyCoordinator(hass, entry, client),
+        # No Weather Optimize or Octopus entities on model 29.
+        strategy=(
+            HanchuessStrategyCoordinator(hass, entry, client)
+            if settings_coordinator is None
+            else None
+        ),
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    if startup_values:
+    if inverter_model is None:
+        _reload_when_12k_identified(hass, entry, coordinator)
+
+    if startup_values and settings_coordinator is None:
         from .button import apply_iot_values
         apply_iot_values(entry, startup_values)
         _LOGGER.info(
@@ -864,7 +1007,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HanchuessConfigEntry) ->
             len(startup_values),
         )
 
-    if entry.runtime_data.control_registry:
+    if schedule_coordinator is not None and entry.runtime_data.control_registry:
         # Keep the control entities in step with the inverter on each schedule
         # poll, so a change made elsewhere (Predbat, the Hanchu app) shows up
         # without pressing Read Settings.

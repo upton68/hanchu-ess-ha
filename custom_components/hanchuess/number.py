@@ -7,6 +7,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import DeviceInfo
 from .models import inverter_model_name
 from .const import DOMAIN
+from .settings_12k import is_12k_s
 from . import HanchuessConfigEntry
 from .strategy_entity import strategy_numbers
 
@@ -54,6 +55,10 @@ NUMBERS = {
 async def async_setup_entry(
     hass: HomeAssistant, entry: HanchuessConfigEntry, async_add_entities: AddEntitiesCallback
 ):
+    if is_12k_s(entry):
+        _LOGGER.info("[HANCHUESS] Skipping generic number controls for this inverter model")
+        return
+
     data = entry.runtime_data
     client = data.realtime.client
     number_limits = data.number_limits

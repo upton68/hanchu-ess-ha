@@ -5,7 +5,9 @@ aiohttp layer with aioresponses. They pin the API client's behaviour and error
 contract.
 """
 import asyncio
+import json
 import logging
+from pathlib import Path
 
 import aiohttp
 import pytest
@@ -24,6 +26,7 @@ STATUS = f"{BASE_URL}/gateway/app/ha/getDeviceStatus"
 STATISTICS = f"{BASE_URL}/gateway/app/ha/getDeviceStatistics"
 MENU = f"{BASE_URL}/gateway/app/ha/menu"
 IOT_GET = f"{BASE_URL}/gateway/app/ha/iotGet"
+PLATFORM_IOT_GET = f"{BASE_URL}/gateway/platform/deviceNew/iotGet"
 IOT_SET = f"{BASE_URL}/gateway/app/ha/iotSet"
 FAST = f"{BASE_URL}/gateway/app/ha/fastChargeDischarge"
 BMS = f"{BASE_URL}/gateway/platform/bmsInfo/queryBatteryDataDivisions"
@@ -394,6 +397,51 @@ async def test_iot_get_success(hass):
         m.post(IOT_GET, payload={"success": True, "data": {"WORK_MODE_CMB": "1"}})
         data = await client.async_iot_get("SN1", "2", ["WORK_MODE_CMB"])
     assert data == {"WORK_MODE_CMB": "1"}
+
+
+async def test_platform_iot_get_is_sent_as_the_web_console_sends_it(hass):
+    client = HanchuessApiClient(hass, BASE_URL, token="t")
+    # Replies captured from a HESS-HY-S-12K-S; the serial is a placeholder.
+    reply = json.loads(
+        (Path(__file__).parent / "fixtures/model29/settings.json").read_text(encoding="utf-8")
+    )
+    with aioresponses() as m:
+        m.post(PLATFORM_IOT_GET, payload=reply)
+        data = await client.async_platform_iot_get("SN1", "2", ["workMode", "chgSocLmt"])
+        ((body, headers),) = _sent(m, PLATFORM_IOT_GET)
+    assert data == reply["data"]
+    assert body == {"sn": "SN1", "devType": "2", "keys": ["workMode", "chgSocLmt"]}
+    assert headers["access-token"] == "t"
+    assert headers["appPlat"] == "ha"
+    assert headers["timezone"] and headers["timeselected"].startswith("GMT")
+    assert "Content-Type" not in headers
+
+
+async def test_platform_iot_get_tries_the_other_console_headers(hass):
+    client = HanchuessApiClient(hass, BASE_URL, token="t")
+    with aioresponses() as m:
+        m.post(PLATFORM_IOT_GET, payload={"code": 100, "success": False, "data": "900001"})
+        m.post(PLATFORM_IOT_GET, payload={"code": 200, "success": True, "data": {"workMode": "3"}})
+        data = await client.async_platform_iot_get("SN1", "2", ["workMode"])
+        sent = _sent(m, PLATFORM_IOT_GET)
+    assert data == {"workMode": "3"}
+    assert [headers["appPlat"] for _, headers in sent] == ["ha", "iess"]
+
+
+@pytest.mark.parametrize("payload", [
+    {"code": 100, "success": False, "data": "900001"},
+    {"code": 401, "success": False},
+    {"code": 200, "success": True, "data": "900001"},
+    {"code": 200, "success": True, "data": None},
+])
+async def test_platform_iot_get_fails_quietly(hass, caplog, payload):
+    client = HanchuessApiClient(hass, BASE_URL, token="t")
+    with aioresponses() as m:
+        m.post(PLATFORM_IOT_GET, payload=payload, repeat=True)
+        data = await client.async_platform_iot_get("SN1", "2", ["workMode"])
+    assert data == {}
+    ours = [r for r in caplog.records if r.name.startswith("custom_components.hanchuess")]
+    assert [r for r in ours if r.levelno >= logging.WARNING] == []
 
 
 # ---------------------------------------------------------------------------
