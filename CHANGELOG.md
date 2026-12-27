@@ -10,9 +10,10 @@ later versions are tracked here going forward.
 
 ## [Unreleased]
 
-## [2.15.0-beta.1] - 2026-12-24
+## [2.15.0] - 2026-12-27
 
-Beta for the HESS-HY-S-12K-S (model 29), #92, by @bryannoakes.
+Support for the HESS-HY-S-12K-S (model 29), #92, by @bryannoakes, who tested
+2.15.0-beta.1 on his inverter.
 
 ### Added
 - **HESS-HY-S-12K-S settings, read-only.** This model doesn't answer the
@@ -21,7 +22,6 @@ Beta for the HESS-HY-S-12K-S (model 29), #92, by @bryannoakes.
   at startup, on every schedule poll (every 5 minutes by default) and by Read
   Settings, and a failed read keeps the last values. See
   [docs/hess-hy-s-12k-s.md](docs/hess-hy-s-12k-s.md).
-
 - The manifest declares the integration's category, `energy.solar_batteries`,
   as Home Assistant and HACS now ask, so it can be found under Solar &
   batteries when browsing integrations by category.
